@@ -1,7 +1,7 @@
 // Linux joystick driver: reads /dev/input/js0 (struct js_event, 8 bytes each).
 // Maintains held d-pad state and queues discrete (edge) actions for buttons.
 //
-// Controller mapping discovered via probe on pi@retropie (generic SNES-USB):
+// Controller mapping discovered via probe on a generic SNES-USB controller:
 //   AXIS 0:  -32767 = LEFT,  +32767 = RIGHT
 //   AXIS 1:  -32767 = UP,    +32767 = DOWN
 //   BTN 0 = X     BTN 1 = A     BTN 2 = B     BTN 3 = Y
