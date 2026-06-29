@@ -26,9 +26,24 @@ build_arm() {
 
 build_mac() {
     echo ">> native build: macOS (host)"
-    # Link against the system SDK explicitly so libSystem resolves.
-    zig build-exe src/main.zig -lc -O ReleaseSafe \
-        -femit-bin=build/tetride-mac
+    # Zig 0.15.x can't link against the macOS 26 (Tahoe) SDK's TBD v4 stubs,
+    # so libSystem resolves to nothing. Pin to the 15.4 SDK sysroot, whose
+    # stubs Zig parses correctly. (Falls back to the 15.0 SDK, then default.)
+    local sdk=""
+    for cand in \
+        /Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk \
+        /Library/Developer/CommandLineTools/SDKs/MacOSX15.sdk; do
+        if [[ -d "$cand" ]]; then sdk="$cand"; break; fi
+    done
+    if [[ -n "$sdk" ]]; then
+        echo "   using SDK sysroot: $sdk"
+        zig build-exe src/main.zig -lc -O ReleaseSafe \
+            --sysroot "$sdk" -femit-bin=build/tetride-mac
+    else
+        echo "   (no 15.x SDK found; trying default sysroot)"
+        zig build-exe src/main.zig -lc -O ReleaseSafe \
+            -femit-bin=build/tetride-mac
+    fi
     echo ">> done:"
     ls -lh build/tetride-mac
     file build/tetride-mac
