@@ -1,0 +1,16 @@
+# Build artifacts
+/build/
+/main
+/main.o
+/main.stripped
+*.stripped
+
+# Zig cache
+/zig-cache/
+/zig-out/
+/.zig-cache/
+
+# OS / editor cruft
+.DS_Store
+*.swp
+*~
