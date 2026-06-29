@@ -22,8 +22,8 @@ keyboard **or** an SNES-style USB controller via `/dev/input/js0`.
 Ship to the Pi and run:
 
 ```bash
-scp build/tetride-arm pi@retropie:~/tetride
-ssh pi@retropie './tetride'
+scp build/tetride-arm <user>@<host>:~/tetride
+ssh <user>@<host> './tetride'
 ```
 
 If a joystick is present at `/dev/input/js0` it's auto-detected at startup
