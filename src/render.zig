@@ -109,10 +109,10 @@ fn fg16(w: anytype, index: u8) !void {
 }
 
 /// Render a full frame into `out`; returns the written slice.
-pub fn render(out: []u8, g: *const Game, ws: term.Winsize) []const u8 {
+pub fn render(out: []u8, g: *const Game, ws: term.Winsize, gameover_ready: bool) []const u8 {
     var fbs = std.io.fixedBufferStream(out);
     const w = fbs.writer();
-    writeFrame(w, g, ws) catch {};
+    writeFrame(w, g, ws, gameover_ready) catch {};
     return fbs.getWritten();
 }
 
@@ -125,7 +125,7 @@ fn fillRepeat(w: anytype, s: []const u8, n: usize) !void {
     while (i < n) : (i += 1) try w.writeAll(s);
 }
 
-fn writeFrame(w: anytype, g: *const Game, ws: term.Winsize) !void {
+fn writeFrame(w: anytype, g: *const Game, ws: term.Winsize, gameover_ready: bool) !void {
     const total_w: usize = TOTAL_W;
     const total_h: usize = TOTAL_H;
     const oy: usize = if (ws.rows > total_h) (ws.rows - total_h) / 2 else 0;
@@ -187,7 +187,8 @@ fn writeFrame(w: anytype, g: *const Game, ws: term.Winsize) !void {
 
     // Status / overlay.
     if (g.state == .gameover) {
-        try banner(w, oy, board_x, "GAME OVER", "press R to restart", C_WARN);
+        const hint = if (gameover_ready) "press any key" else "...";
+        try banner(w, oy, board_x, "GAME OVER", hint, C_WARN);
     } else if (g.state == .paused) {
         try banner(w, oy, board_x, "PAUSED", "press P to resume", C_ACCENT);
     }

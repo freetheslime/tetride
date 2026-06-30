@@ -121,6 +121,16 @@ pub const Joystick = struct {
         return self.dpad_y > 0;
     }
 
+    /// Discard queued actions and any kernel-buffered events (e.g. after game over).
+    pub fn flush(self: *Joystick) void {
+        self.pending_count = 0;
+        var ev: js_event = undefined;
+        while (true) {
+            const n = posix.read(self.fd, std.mem.asBytes(&ev)) catch break;
+            if (n != @sizeOf(js_event)) break;
+        }
+    }
+
     /// Pop the next queued edge action, if any.
     pub fn nextKey(self: *Joystick) ?term.Key {
         if (self.pending_count == 0) return null;
