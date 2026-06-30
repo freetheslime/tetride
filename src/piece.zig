@@ -122,6 +122,9 @@ const I_KICKS: [8][5][2]i8 = .{
 
 /// Transition index 0..7 from (from, to) rotation states (to is always from±1).
 pub fn kickIndex(from: Rot, to: Rot) u3 {
+    const cw = @as(u4, from) +% 1;
+    const ccw = @as(u4, from) +% 3;
+    std.debug.assert(to == @as(Rot, @intCast(cw % 4)) or to == @as(Rot, @intCast(ccw % 4)));
     return switch (from) {
         0 => if (to == 1) 0 else 7,
         1 => if (to == 0) 1 else 2,
@@ -135,4 +138,29 @@ pub fn kicks(k: Kind, idx: u3) [5][2]i8 {
         .I => I_KICKS[idx],
         else => JLSTZ_KICKS[idx],
     };
+}
+
+test "SRS JLSTZ kick table 0->R" {
+    const expected = [_][2]i8{ .{ 0, 0 }, .{ -1, 0 }, .{ -1, 1 }, .{ 0, -2 }, .{ -1, -2 } };
+    const got = JLSTZ_KICKS[0];
+    for (expected, got) |e, g| {
+        try std.testing.expectEqual(e[0], g[0]);
+        try std.testing.expectEqual(e[1], g[1]);
+    }
+}
+
+test "kickIndex covers all CW/CCW transitions" {
+    const froms = [_]Rot{ 0, 1, 2, 3 };
+    for (froms) |from| {
+        const cw: Rot = @intCast((@as(u4, from) + 1) % 4);
+        const ccw: Rot = @intCast((@as(u4, from) + 3) % 4);
+        _ = kickIndex(from, cw);
+        _ = kickIndex(from, ccw);
+    }
+}
+
+test "Kind enum order matches SHAPES rows" {
+    try std.testing.expectEqual(@intFromEnum(Kind.I), 0);
+    try std.testing.expectEqual(@intFromEnum(Kind.L), 6);
+    try std.testing.expectEqual(SHAPES.len, 7);
 }

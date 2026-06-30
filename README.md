@@ -101,10 +101,19 @@ TETRIDE_COLOR=truecolor ./tetride  # force truecolor
 - **Ghost piece**, **lock delay** with move/rotate resets.
 - **Scoring:** single/double/triple/tetris, combos, back-to-back tetris bonus.
 - **Levels:** gravity speeds up every 10 lines (Tetris-guideline curve).
+- **PSP 25th Anniversary mode:** `./tetride --25` — per-level goal is
+  `5 × current level` lines (overflow carries into the next level).
 - **Controller:** SNES-USB via `/dev/input/js0`, with DAS auto-shift.
 - **Robust terminal handling:** raw mode via `termios`, win-size detection,
-  signal-safe cleanup (SIGTERM/SIGHUP/SIGQUIT restore your shell), custom panic
-  handler, alternate-screen buffer.
+  signal-safe exit (SIGINT/SIGTERM/SIGHUP/SIGQUIT request a clean shutdown from
+  the main loop), custom panic handler, alternate-screen buffer.
+
+## Terminal size
+
+The UI is **56 columns × 22 rows**. Terminals smaller than that show a
+`terminal too small` message instead of a broken layout. Resize is polled
+periodically (including while paused); the screen is cleared on dimension
+changes so stale characters do not linger.
 
 ## Layout
 

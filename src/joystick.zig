@@ -22,18 +22,21 @@ const js_event = extern struct {
     number: u8,
 };
 
-const POLLIN: i16 = 0x001;
-const AXIS_THRESHOLD: i16 = 16384; // ~half of full deflection; ignores jitter
+comptime {
+    if (@sizeOf(js_event) != 8) @compileError("js_event must be 8 bytes");
+}
+
+const AXIS_THRESHOLD: i16 = 16384;
+
+const ReadStatus = enum { ok, would_block, disconnected };
 
 pub const Joystick = struct {
     fd: posix.fd_t,
-    dpad_x: i8 = 0, // -1 left, 0 center, +1 right
-    dpad_y: i8 = 0, // -1 up,   0 center, +1 down
-    pending: [16]term.Key = undefined,
+    dpad_x: i8 = 0,
+    dpad_y: i8 = 0,
+    pending: [32]term.Key = undefined,
     pending_count: usize = 0,
 
-    /// Open the joystick. Returns null if absent / unreadable so the game can
-    /// run keyboard-only. Drains the initial state burst the driver emits.
     pub fn open() ?Joystick {
         const fd = posix.open(
             "/dev/input/js0",
@@ -41,7 +44,7 @@ pub const Joystick = struct {
             0,
         ) catch return null;
         var j = Joystick{ .fd = fd };
-        j.drainAll(); // discard the init burst
+        j.absorbInitBurst();
         return j;
     }
 
@@ -49,10 +52,22 @@ pub const Joystick = struct {
         posix.close(self.fd);
     }
 
-    fn drainAll(self: *Joystick) void {
-        var ev: js_event = undefined;
+    fn readEvent(self: *const Joystick, ev: *js_event) ReadStatus {
         while (true) {
-            _ = posix.read(self.fd, std.mem.asBytes(&ev)) catch return;
+            const n = posix.read(self.fd, std.mem.asBytes(ev)) catch |err| {
+                if (err == error.WouldBlock) return .would_block;
+                return .disconnected;
+            };
+            if (n == 0) return .disconnected;
+            if (n != @sizeOf(js_event)) return .disconnected;
+            return .ok;
+        }
+    }
+
+    fn absorbInitBurst(self: *Joystick) void {
+        var ev: js_event = undefined;
+        while (self.readEvent(&ev) == .ok) {
+            self.handleEvent(&ev, false);
         }
     }
 
@@ -60,78 +75,97 @@ pub const Joystick = struct {
         if (self.pending_count < self.pending.len) {
             self.pending[self.pending_count] = key;
             self.pending_count += 1;
+            return;
+        }
+        // Queue full: drop oldest, append newest.
+        var i: usize = 1;
+        while (i < self.pending_count) : (i += 1) self.pending[i - 1] = self.pending[i];
+        self.pending[self.pending_count - 1] = key;
+    }
+
+    fn applyAxis(self: *Joystick, number: u8, value: i16, queue_edges: bool) void {
+        switch (number) {
+            0 => {
+                const nx: i8 = if (value > AXIS_THRESHOLD) 1
+                    else if (value < -AXIS_THRESHOLD) -1
+                    else 0;
+                if (queue_edges and nx != 0 and nx != self.dpad_x) {
+                    self.push(if (nx > 0) .right else .left);
+                }
+                self.dpad_x = nx;
+            },
+            1 => {
+                const ny: i8 = if (value > AXIS_THRESHOLD) 1
+                    else if (value < -AXIS_THRESHOLD) -1
+                    else 0;
+                if (queue_edges and ny != self.dpad_y) {
+                    if (ny < 0) {
+                        self.push(.space);
+                    } else if (ny > 0) {
+                        self.push(.down);
+                    }
+                }
+                self.dpad_y = ny;
+            },
+            else => {},
         }
     }
 
-    /// Read all currently-available events. Updates held d-pad state and queues
-    /// edge actions (button presses / direction changes) into `pending`.
-    pub fn drain(self: *Joystick) void {
+    fn handleEvent(self: *Joystick, ev: *const js_event, queue_edges: bool) void {
+        const is_init = (ev.type & JS_EVENT_INIT) != 0;
+        const t = ev.type & 0x7f;
+
+        if (t == JS_EVENT_BUTTON) {
+            if (is_init or ev.value == 0) return;
+            self.push(switch (ev.number) {
+                0, 2 => .x,
+                1, 3 => .z,
+                4, 5 => .c,
+                9 => .pause,
+                8 => .restart,
+                else => return,
+            });
+        } else if (t == JS_EVENT_AXIS) {
+            if (is_init) {
+                self.applyAxis(ev.number, ev.value, false);
+                return;
+            }
+            self.applyAxis(ev.number, ev.value, queue_edges);
+        }
+    }
+
+    /// Read all currently-available events. Returns false only on disconnect.
+    pub fn drain(self: *Joystick) bool {
         var ev: js_event = undefined;
         while (true) {
-            const n = posix.read(self.fd, std.mem.asBytes(&ev)) catch return;
-            if (n != @sizeOf(js_event)) continue;
-            if ((ev.type & JS_EVENT_INIT) != 0) continue; // late init
-            const t = ev.type & 0x7f;
-
-            if (t == JS_EVENT_BUTTON) {
-                if (ev.value == 0) continue; // ignore releases
-                self.push(switch (ev.number) {
-                    0, 2 => .x, // X / B → rotate CW
-                    1, 3 => .z, // A / Y → rotate CCW
-                    4, 5 => .c, // L / R → hold
-                    9 => .pause, // Start → pause
-                    8 => .restart, // Select → restart
-                    else => continue,
-                });
-            } else if (t == JS_EVENT_AXIS) {
-                switch (ev.number) {
-                    0 => { // horizontal
-                        const nx: i8 = if (ev.value > AXIS_THRESHOLD) 1
-                            else if (ev.value < -AXIS_THRESHOLD) -1
-                            else 0;
-                        if (nx != 0 and nx != self.dpad_x) {
-                            // New direction pressed — fire immediate edge move.
-                            self.push(if (nx > 0) .right else .left);
-                        }
-                        self.dpad_x = nx;
-                    },
-                    1 => { // vertical
-                        const ny: i8 = if (ev.value > AXIS_THRESHOLD) 1
-                            else if (ev.value < -AXIS_THRESHOLD) -1
-                            else 0;
-                        if (ny != self.dpad_y) {
-                            if (ny < 0) {
-                                // UP press → hard drop (one-shot).
-                                self.push(.space);
-                            } else if (ny > 0) {
-                                // DOWN press → immediate one-cell soft drop;
-                                // continued holding is DAS-repeated in main.
-                                self.push(.down);
-                            }
-                        }
-                        self.dpad_y = ny;
-                    },
-                    else => {},
-                }
+            switch (self.readEvent(&ev)) {
+                .ok => self.handleEvent(&ev, true),
+                .would_block => return true,
+                .disconnected => return false,
             }
         }
+    }
+
+    pub fn heldX(self: *const Joystick) i8 {
+        return self.dpad_x;
     }
 
     pub fn downHeld(self: *const Joystick) bool {
         return self.dpad_y > 0;
     }
 
-    /// Discard queued actions and any kernel-buffered events (e.g. after game over).
-    pub fn flush(self: *Joystick) void {
-        self.pending_count = 0;
-        var ev: js_event = undefined;
-        while (true) {
-            const n = posix.read(self.fd, std.mem.asBytes(&ev)) catch break;
-            if (n != @sizeOf(js_event)) break;
-        }
+    pub fn resetAxes(self: *Joystick) void {
+        self.dpad_x = 0;
+        self.dpad_y = 0;
     }
 
-    /// Pop the next queued edge action, if any.
+    pub fn flush(self: *Joystick) void {
+        self.pending_count = 0;
+        self.resetAxes();
+        var ev: js_event = undefined;
+        while (self.readEvent(&ev) == .ok) {}
+    }
+
     pub fn nextKey(self: *Joystick) ?term.Key {
         if (self.pending_count == 0) return null;
         const k = self.pending[0];
@@ -141,8 +175,7 @@ pub const Joystick = struct {
         return k;
     }
 
-    /// Add this joystick's fd to a pollfd array for combined input waiting.
     pub fn pollfd(self: *const Joystick) posix.pollfd {
-        return .{ .fd = self.fd, .events = POLLIN, .revents = 0 };
+        return .{ .fd = self.fd, .events = term.POLLIN, .revents = 0 };
     }
 };
