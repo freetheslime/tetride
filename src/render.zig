@@ -344,8 +344,11 @@ fn leftLine(w: anytype, g: *const Game, i: usize) !void {
         4 => try labelText(w, C_DIM, "SCORE"),
         5 => try valueText(w, &numbuf, "{d}", .{g.score}),
         6 => try blankLine(w),
-        7 => try labelText(w, C_DIM, "LINES"),
-        8 => try valueText(w, &numbuf, "{d}", .{g.lines}),
+        7 => try labelText(w, C_DIM, if (g.leveling == .psp) "GOAL" else "LINES"),
+        8 => if (g.leveling == .psp)
+            try valueText(w, &numbuf, "{d}/{d}", .{ g.level_lines, g.levelGoal() })
+        else
+            try valueText(w, &numbuf, "{d}", .{g.lines}),
         9 => try blankLine(w),
         10 => try labelText(w, C_DIM, "LEVEL"),
         11 => try valueText(w, &numbuf, "{d}", .{g.level}),

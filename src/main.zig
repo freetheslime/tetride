@@ -56,10 +56,20 @@ pub fn panic(
     posix.exit(1);
 }
 
+fn parseLeveling() game.LevelingMode {
+    var args = std.process.args();
+    _ = args.skip(); // argv[0]
+    while (args.next()) |arg| {
+        if (std.mem.eql(u8, arg, "--25")) return .psp;
+    }
+    return .classic;
+}
+
 pub fn main() !void {
     // Seed RNG from wall clock.
     const seed: u64 = @bitCast(std.time.milliTimestamp());
-    var g = game.Game.init(seed);
+    const leveling = parseLeveling();
+    var g = game.Game.init(seed, leveling);
 
     // Enter alternate screen, hide cursor, clear.
     writeRaw("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H");
@@ -168,7 +178,7 @@ pub fn main() !void {
 
 fn restart(g: *game.Game) void {
     const seed: u64 = @bitCast(std.time.milliTimestamp());
-    g.* = game.Game.init(seed);
+    g.* = game.Game.init(seed, g.leveling);
 }
 
 fn processInput(g: *game.Game, bytes: []const u8, quit: *bool) void {

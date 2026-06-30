@@ -28,6 +28,10 @@ pub const NEXT_COUNT: usize = 5;
 pub const LOCK_DELAY_MS: i64 = 500;
 pub const MAX_LOCK_RESETS: u32 = 15;
 
+/// Classic: level = total lines / 10 + 1 (guideline).
+/// PSP: per-level line goal of 5 × current level, overflow carries forward.
+pub const LevelingMode = enum { classic, psp };
+
 pub const Game = struct {
     board: [ROWS][COLS]Cell = [_][COLS]Cell{[_]Cell{null} ** COLS} ** ROWS,
     current: PieceState,
@@ -38,8 +42,10 @@ pub const Game = struct {
     prng: std.Random.Xoshiro256,
     bag: [7]Kind = .{ .I, .O, .T, .S, .Z, .J, .L },
     bag_index: u8 = 7, // empty -> refills on first draw
+    leveling: LevelingMode = .classic,
     score: u64 = 0,
     lines: u32 = 0,
+    level_lines: u32 = 0, // lines cleared in the current level (PSP mode)
     level: u32 = 1,
     combo: i32 = -1,
     back_to_back: bool = false,
@@ -50,11 +56,12 @@ pub const Game = struct {
     last_clear_count: u32 = 0,
     state: State = .playing,
 
-    pub fn init(seed: u64) Game {
+    pub fn init(seed: u64, leveling: LevelingMode) Game {
         var g = Game{
             .current = .{ .kind = .I, .rot = 0, .row = 0, .col = 3 },
             .next_queue = undefined,
             .prng = std.Random.Xoshiro256.init(seed),
+            .leveling = leveling,
         };
         g.refillBag();
         // Prime the next queue.
@@ -311,12 +318,37 @@ pub const Game = struct {
         if (is_tetris and self.back_to_back) pts += base * self.level / 2; // +50%
         self.back_to_back = is_tetris;
         self.score += pts;
-        self.lines += cleared;
         self.combo += 1;
         if (self.combo > 0)
             self.score += @as(u64, 50) * @as(u64, @intCast(self.combo)) * self.level;
-        // Level up every 10 lines.
-        self.level = self.lines / 10 + 1;
+        self.advanceLeveling(cleared);
+    }
+
+    /// Lines required to complete the current level (PSP mode only).
+    pub fn levelGoal(self: *const Game) u32 {
+        return 5 * self.level;
+    }
+
+    fn advanceLeveling(self: *Game, cleared: u32) void {
+        self.lines += cleared;
+        switch (self.leveling) {
+            .classic => self.level = self.lines / 10 + 1,
+            .psp => {
+                var remaining = cleared;
+                while (remaining > 0) {
+                    const goal = self.levelGoal();
+                    const needed = goal - self.level_lines;
+                    if (remaining >= needed) {
+                        remaining -= needed;
+                        self.level += 1;
+                        self.level_lines = 0;
+                    } else {
+                        self.level_lines += remaining;
+                        remaining = 0;
+                    }
+                }
+            },
+        }
     }
 
     // ---- timing --------------------------------------------------------
